@@ -24,6 +24,7 @@ npm run dev
 | `npm start` | Start production server |
 | `npm run dev` | Start development server with nodemon |
 | `npm test` | Run Jest tests |
+| `npm run email:test` | Verify Gmail SMTP authentication without sending email |
 | `npm run seed` | Seed catalog data from frontend |
 | `npm run db:test` | Test MongoDB connection |
 
@@ -33,6 +34,7 @@ All endpoints are under `/api/v1`.
 
 - `GET /api/v1/health` — Health check with database status
 - Auth routes: `/api/v1/auth/*`
+- `PUT /api/v1/auth/change-password` — Authenticated password change; verifies the current password and applies the shared strength rules
 - Product routes: `/api/v1/products/*`
 - Category routes: `/api/v1/categories/*`
 - Cart routes: `/api/v1/cart/*`
@@ -46,6 +48,18 @@ See `.env.example` for required configuration. Required variables:
 - `JWT_EXPIRES_IN` — Access token expiry
 - `JWT_REFRESH_EXPIRES_IN` — Refresh token expiry
 - `FRONTEND_ORIGIN` — Frontend origin for CORS
+- `FRONTEND_URL` — Frontend base URL used to construct password reset links
+- `EMAIL_USER`, `EMAIL_PASS` — Gmail address and Google App Password (required in production)
+
+Password recovery uses `POST /api/v1/auth/forgot-password`, followed by
+`POST /api/v1/auth/reset-password/validate` and
+`PUT /api/v1/auth/reset-password`. Reset tokens are emailed, stored as SHA-256
+hashes, expire after 30 minutes, and are invalidated after use. Configure
+Gmail 2-Step Verification and create an App Password, then place the Gmail
+address and App Password in the backend `.env` as `EMAIL_USER` and `EMAIL_PASS`.
+Never commit `.env` or put these credentials in frontend environment variables.
+Use `npm run email:test` to verify Gmail SMTP authentication without sending an
+email. The API never returns reset tokens or links.
 
 ## Project Structure
 

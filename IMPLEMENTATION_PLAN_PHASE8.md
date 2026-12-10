@@ -79,7 +79,8 @@ Connect the existing backend APIs (already implemented through Phase 7) to the E
 - `POST /api/v1/auth/logout` — Logout (clear token cookie)
 - `POST /api/v1/auth/refresh-token` — Refresh access token
 - `POST /api/v1/auth/forgot-password` — Forgot password
-- `PUT /api/v1/auth/reset-password/:token` — Reset password
+- `POST /api/v1/auth/reset-password/validate` — Validate reset token from request body
+- `PUT /api/v1/auth/reset-password` — Reset password using token/password/confirmation in request body
 
 **Integration approach:**
 - Implement auth state management with JWT tokens stored in HttpOnly cookies

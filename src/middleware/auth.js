@@ -19,10 +19,7 @@ function extractToken(req) {
 }
 
 async function resolveUser(token) {
-  const decoded = jwt.verify(
-    token,
-    process.env.JWT_SECRET || 'fallback-secret'
-  );
+  const decoded = jwt.verify(token, process.env.JWT_SECRET);
   const user = await User.findById(decoded.id);
   if (!user) return null;
   if (user.status !== 'active') return null;

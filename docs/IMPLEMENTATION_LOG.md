@@ -61,20 +61,21 @@
 - **Status:** Completed
 - **Files created:**
   - `src/controllers/authController.js` — register, login, getCurrentUser, logout, forgotPassword, resetPassword, refreshToken
-  - `src/routes/authRoutes.js` — Express router with POST /register, POST /login, POST /forgot-password, PUT /reset-password/:token, GET /me, GET /logout, POST /refresh-token
+  - `src/routes/authRoutes.js` — Express router with POST /register, POST /login, POST /forgot-password, POST /reset-password/validate, PUT /reset-password, GET /me, GET /logout, POST /refresh-token
 - **Server.js updated:** Auth routes mounted at `/api/v1/auth`
 - **Implementation details:**
   - All auth routes use express-async-handler for consistent async error handling
   - Passwords hashed with bcryptjs using 12 salt rounds
   - JWT access tokens with refresh token strategy
   - Token response sent via secure HttpOnly cookies with configurable options
-  - Email validation, password strength validation (min 6 chars)
+  - Email validation and password reset strength validation (8+ chars with mixed case, number, and special character)
   - CORS configured for exact frontend origins (no wildcard with credentials)
   - Helmet middleware applied globally
   - No plaintext passwords stored; comparePassword method in User model
-  - Reset password tokens have expiration and are single-use
+  - Reset tokens are SHA-256 hashed in MongoDB, expire after 30 minutes, and are atomically single-use
+  - Forgot-password responses do not disclose account existence; production requires HTTPS FRONTEND_URL and Gmail EMAIL_USER/EMAIL_PASS
   - FRONTEND_ORIGIN must match actual frontend dev server origin
-  - Rate limiting considerations noted (to be implemented at gateway layer)
+  - Sensitive auth and recovery routes use rate limiting
 - **Known issues:** MongoDB not running in sandbox — auth flow cannot be tested end-to-end. Requires proper JWT_SECRET configuration and frontend origin validation.
 
 ## Phase 5 — Cart, wishlist and compare compatibility ✅
@@ -155,3 +156,29 @@
   - Global error handler now logs only 5xx errors (expected 401/4xx no longer logged as unhandled).
   - Removed the legacy unique `sku` index to allow products without a SKU; seeder drops the stale `sku_1` index.
   - Order creation generates `ELV-*` order ids, treats stored prices as USD, applies coupons, shipping, tax, and clears the cart.
+## Phase 11 - Second integration round: reviews, search, order history (2026-12-07)
+- **Status:** Completed
+- **Seeder:** `seedCatalog.js` now also seeds `admin@electrova.com` (password `Admin@12345`, role `admin`) and three approved demo reviews for AirPods Pro and the Pulse Smartwatch, all idempotently.
+- **Reviews:** `getProductReviews` resolves a product by Mongo id or catalog id/slug via `resolveProduct` and honours the `status` query (defaults to `approved`); `getApprovedProductReviews` returns an empty list for unknown products instead of erroring.
+- **Auth:** `/auth/logout` now accepts both GET and POST so the frontend can post to it.
+- **Orders:** Verified PKR order creation end-to-end. Order response shape is `{ orderId, order: { currency, exchangeRate, subtotal, shipping, tax, discount, grandTotal, paymentMethod, ... } }`; the stored `grandTotal` is converted with the snapshotted rate (test order: USD subtotal 249 ? PKR grandTotal 80178).
+- **Contract notes:** Order `shippingAddress` requires `addressLine1`, `city`, `postalCode`, and `country`; `paymentMethod` enum is `credit_card | debit_card | paypal | stripe | cod | bank_transfer` (not `card`).
+- **Testing:** Live e2e 23/23 passed covering auth/logout/login, review create + admin approve + approved listing, cart add, PKR order + history, and frontend `/search` and `/orders` responses.
+- **Known limitation:** JWTs are stateless; logout clears the cookie/client token but does not revoke an already-issued token server-side.
+
+## Phase 12 - Full system audit and security hardening (2026-12-08)
+- **Status:** Completed
+- **Critical fixes:**
+  - Registration no longer accepts a client-supplied `role`; all public signups are `user`.
+  - CORS middleware is now actually required/mounted by `server.js` with an origin allowlist, credentials, and `x-session-id` header support; unknown origins receive no CORS header instead of a 500.
+  - Forgot-password returns the reset token/link only when `NODE_ENV !== production` and always uses a generic response to prevent account enumeration.
+  - JWT fallback secrets removed; refresh tokens must carry `type: 'refresh'`.
+  - Added in-memory rate limiting (`middleware/rateLimit.js`) to auth, contact, review, and newsletter endpoints.
+  - Reset-password enforces the 8-character minimum; logout clears both `token` and `refreshToken` cookies.
+  - `GET /orders/:id/total-in-currency/:currency` now enforces order ownership.
+  - Public reviews can no longer read pending/rejected items via `?status=`; admins can.
+  - Review creation validates integer ratings 1�5 and no longer inflates product counts while pending; moderation adjusts the count.
+  - Health endpoint no longer exposes DB host/name outside development.
+- **New endpoints:** `POST /api/v1/newsletter` (idempotent subscription), `PUT /api/v1/orders/:id/cancel` (owner only; pending/confirmed/processing only).
+- **Testing:** `node --check` on all backend sources; combined security/API/frontend e2e 38/38 passed (CORS, role escalation, IDOR, cancellation, review privacy, reset flow, newsletter, rate limiting, headers). Frontend lint and 30-route production build passed.
+- **Known limitations:** Stateless JWTs are not revoked before expiry; no email delivery service is configured; review aggregate rating (not count) remains catalog-level.

@@ -9,6 +9,7 @@ const {
   getOrder,
   getOrderHistory,
   getOrderTotalInCurrency,
+  cancelOrder,
 } = require('../controllers/orderController');
 const { protect } = require('../middleware/auth');
 
@@ -16,6 +17,7 @@ const { protect } = require('../middleware/auth');
 router.route('/').post(protect, createOrder);
 router.route('/').get(protect, getOrderHistory);
 
+router.route('/:id/cancel').put(protect, cancelOrder);
 router.route('/:id/total-in-currency/:targetCurrency').get(protect, getOrderTotalInCurrency);
 router.route('/:id').get(protect, getOrder);
 

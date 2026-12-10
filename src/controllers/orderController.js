@@ -220,6 +220,14 @@ const getOrderTotalInCurrency = asyncHandler(async (req, res) => {
     });
   }
 
+  const requesterId = String(req.user._id || req.user.id || '');
+  if (order.user && String(order.user) !== requesterId && req.user.role !== 'admin') {
+    return res.status(403).json({
+      status: 'error',
+      message: 'Not authorized to view this order',
+    });
+  }
+
   const targetCurrency = req.params.targetCurrency;
 
   if (!currencyService.isSupportedCurrency(targetCurrency)) {
@@ -246,9 +254,45 @@ const getOrderTotalInCurrency = asyncHandler(async (req, res) => {
   });
 });
 
+const cancelOrder = asyncHandler(async (req, res) => {
+  const order = await Order.findOne({ orderId: req.params.id });
+
+  if (!order) {
+    return res.status(404).json({
+      status: 'not found',
+      message: 'Order not found',
+    });
+  }
+
+  const userId = String(req.user._id || req.user.id || '');
+  if (!order.user || String(order.user) !== userId) {
+    return res.status(403).json({
+      status: 'error',
+      message: 'You are not allowed to cancel this order',
+    });
+  }
+
+  if (!['pending', 'confirmed', 'processing'].includes(order.status)) {
+    return res.status(400).json({
+      status: 'error',
+      message: `Order cannot be cancelled when it is ${order.status}`,
+    });
+  }
+
+  order.status = 'cancelled';
+  await order.save();
+
+  res.status(200).json({
+    status: 'success',
+    message: 'Order cancelled',
+    data: { orderId: order.orderId, status: order.status },
+  });
+});
+
 module.exports = {
   createOrder,
   getOrder,
   getOrderHistory,
   getOrderTotalInCurrency,
+  cancelOrder,
 };

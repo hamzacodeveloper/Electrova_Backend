@@ -21,10 +21,16 @@ async function resolveProduct(ref) {
 const createReview = asyncHandler(async (req, res) => {
   const { productId, rating, title, text } = req.body;
 
-  if (!productId || !rating) {
+  const numericRating = Number(rating);
+  if (
+    !productId ||
+    !Number.isInteger(numericRating) ||
+    numericRating < 1 ||
+    numericRating > 5
+  ) {
     return res.status(400).json({
       status: 'error',
-      message: 'Product ID and rating are required',
+      message: 'Product ID and a whole-number rating from 1 to 5 are required',
     });
   }
 
@@ -54,15 +60,14 @@ const createReview = asyncHandler(async (req, res) => {
     user: req.user._id,
     name: req.user.name,
     email: req.user.email,
-    rating: Number(rating),
-    title: title || '',
-    text: text || '',
+    rating: numericRating,
+    title: typeof title === 'string' ? title.slice(0, 120) : '',
+    text: typeof text === 'string' ? text.slice(0, 1000) : '',
     isVerifiedPurchase: false,
   });
 
-  // Update product's review count
-  product.reviewCount = (product.reviewCount || 0) + 1;
-  await product.save({ validateBeforeSave: false });
+  // Note: product rating/count are intentionally not mutated here. Reviews are
+  // created as pending and must not affect public product ratings until approved.
 
   res.status(201).json({
     status: 'success',
@@ -77,24 +82,40 @@ const getProductReviews = asyncHandler(async (req, res) => {
   const { productId } = req.params;
   const { status } = req.query; // filter by status: pending/approved/rejected
 
-  // Build query
-  const query = { product: productId };
+  const product = await resolveProduct(productId);
 
-  if (status && status !== 'all') {
-    query.status = status;
+  if (!product) {
+    return res.status(404).json({
+      status: 'not found',
+      message: 'Product not found',
+    });
+  }
+
+  // Build query against the resolved ObjectId reference.
+  const query = { product: product._id };
+
+  // Only admins may read non-approved reviews. Public callers always get
+  // approved reviews, regardless of the supplied status parameter.
+  const isAdmin = req.user && req.user.role === 'admin';
+  const requestedStatus =
+    typeof status === 'string' && ['pending', 'approved', 'rejected', 'all'].includes(status)
+      ? status
+      : null;
+
+  if (isAdmin && requestedStatus) {
+    if (requestedStatus !== 'all') query.status = requestedStatus;
+  } else {
+    query.status = 'approved';
   }
 
   const reviews = await Review.find(query)
     .sort({ createdAt: -1 })
     .limit(20);
 
-  // Only return approved reviews by default
-  const approvedReviews = reviews.filter(r => r.status === 'approved');
-
   res.status(200).json({
     status: 'success',
-    count: approvedReviews.length,
-    data: approvedReviews,
+    count: reviews.length,
+    data: reviews,
   });
 });
 
@@ -120,8 +141,16 @@ const updateReviewStatus = asyncHandler(async (req, res) => {
     });
   }
 
+  const previousStatus = review.status;
   review.status = status;
   await review.save();
+
+  // Keep the product's public review count in step with moderation changes.
+  if (previousStatus !== 'approved' && status === 'approved') {
+    await Product.findByIdAndUpdate(review.product, { $inc: { reviewCount: 1 } });
+  } else if (previousStatus === 'approved' && status !== 'approved') {
+    await Product.findByIdAndUpdate(review.product, { $inc: { reviewCount: -1 } });
+  }
 
   res.status(200).json({
     status: 'success',
@@ -135,8 +164,18 @@ const updateReviewStatus = asyncHandler(async (req, res) => {
 const getApprovedProductReviews = asyncHandler(async (req, res) => {
   const { productId } = req.params;
 
+  const product = await resolveProduct(productId);
+
+  if (!product) {
+    return res.status(200).json({
+      status: 'success',
+      count: 0,
+      data: [],
+    });
+  }
+
   const reviews = await Review.find({
-    product: productId,
+    product: product._id,
     status: 'approved',
   })
     .sort({ createdAt: -1 })

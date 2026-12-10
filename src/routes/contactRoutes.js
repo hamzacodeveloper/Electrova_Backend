@@ -4,6 +4,9 @@
 const express = require('express');
 const router = express.Router();
 const { protect, admin } = require('../middleware/auth');
+const { rateLimit } = require('../middleware/rateLimit');
+
+const contactLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 5 });
 
 const {
   submitContactMessage,
@@ -13,7 +16,7 @@ const {
 } = require('../controllers/contactController');
 
 // Public routes
-router.route('/').post(submitContactMessage);
+router.route('/').post(contactLimiter, submitContactMessage);
 
 // Admin routes
 router.route('/').get(protect, admin, getContactMessages);

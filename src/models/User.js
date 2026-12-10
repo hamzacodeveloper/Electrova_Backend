@@ -41,8 +41,14 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
-    passwordResetToken: String,
-    passwordResetExpires: Date,
+    passwordResetToken: {
+      type: String,
+      select: false,
+    },
+    passwordResetExpires: {
+      type: Date,
+      select: false,
+    },
     // Timestamps
     createdAt: {
       type: Date,
@@ -93,7 +99,7 @@ userSchema.methods.comparePassword = async function (candidatePassword) {
 userSchema.methods.getSignedJwtToken = function () {
   return jwt.sign(
     { id: this._id, email: this.email, role: this.role },
-    process.env.JWT_SECRET || 'fallback-secret',
+    process.env.JWT_SECRET,
     { expiresIn: process.env.JWT_EXPIRES_IN || '1d' }
   );
 };
@@ -102,7 +108,7 @@ userSchema.methods.getSignedJwtToken = function () {
 userSchema.methods.getSignedRefreshToken = function () {
   return jwt.sign(
     { id: this._id, type: 'refresh' },
-    process.env.JWT_REFRESH_SECRET || process.env.JWT_SECRET || 'fallback-refresh-secret',
+    process.env.JWT_REFRESH_SECRET || process.env.JWT_SECRET,
     { expiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '30d' }
   );
 };
@@ -123,16 +129,16 @@ userSchema.methods.getPublicProfile = function () {
 
 // Method to generate password reset token
 userSchema.methods.getResetPasswordToken = function () {
-  const resetToken = crypto.randomBytes(20).toString('hex');
+  // 32 random bytes => 64 hex chars, cryptographically secure and unique.
+  const resetToken = crypto.randomBytes(32).toString('hex');
 
-  // Hash token and set to passwordResetToken field
+  // Store only the SHA-256 hash of the token; the raw token goes to the user.
   this.passwordResetToken = crypto
     .createHash('sha256')
     .update(resetToken)
     .digest('hex');
 
-  // Set expire (10 minutes)
-  this.passwordResetExpires = Date.now() + 10 * 60 * 1000;
+  this.passwordResetExpires = Date.now() + 30 * 60 * 1000;
 
   return resetToken;
 };

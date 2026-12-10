@@ -32,10 +32,9 @@ const getProducts = asyncHandler(async (req, res) => {
       query.isBestSeller = true;
     }
 
-    // Only active products by default
-    if (req.query.active !== 'false') {
-      query.active = { $ne: false };
-    }
+    // Only active products are exposed by the public catalog. The `active`
+    // query is not client-controllable, so inactive items cannot be listed.
+    query.active = { $ne: false };
 
     // Filter by price range (accept both price_min/price_max and minPrice/maxPrice)
     const minPrice = req.query.price_min ?? req.query.minPrice;
@@ -69,9 +68,12 @@ const getProducts = asyncHandler(async (req, res) => {
       sort = { createdAt: -1 }; // default
     }
 
-    // Pagination
-    const page = parseInt(req.query.page, 10) || 1;
-    const limit = parseInt(req.query.limit, 10) || 12;
+    // Pagination (bounded to protect the API from oversized queries)
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const limit = Math.min(
+      Math.max(parseInt(req.query.limit, 10) || 12, 1),
+      100
+    );
     const skip = (page - 1) * limit;
 
     // Execute query
@@ -111,7 +113,10 @@ const getProducts = asyncHandler(async (req, res) => {
 // @access  Public
 const getProductBySlug = asyncHandler(async (req, res) => {
   try {
-    const product = await Product.findOne({ slug: req.params.slug });
+    const product = await Product.findOne({
+      slug: req.params.slug,
+      active: { $ne: false },
+    });
 
     if (!product) {
       return res.status(404).json({
@@ -164,8 +169,10 @@ const getProductsByCategorySlug = asyncHandler(async (req, res) => {
     }
 
     // Find products in this category
-    const products = await Product.find({ category: categoryName })
-      .sort({ createdAt: -1 });
+    const products = await Product.find({
+      category: categoryName,
+      active: { $ne: false },
+    }).sort({ createdAt: -1 });
 
     const total = products.length;
 
@@ -189,7 +196,10 @@ const getProductsByCategorySlug = asyncHandler(async (req, res) => {
 // @access  Public
 const getRelatedProducts = asyncHandler(async (req, res) => {
   try {
-    const product = await Product.findOne({ slug: req.params.slug });
+    const product = await Product.findOne({
+      slug: req.params.slug,
+      active: { $ne: false },
+    });
 
     if (!product) {
       return res.status(404).json({
@@ -199,9 +209,13 @@ const getRelatedProducts = asyncHandler(async (req, res) => {
     }
 
     // Find products in the same category, excluding current product
-    const limit = parseInt(req.query.limit, 10) || 4;
+    const limit = Math.min(
+      Math.max(parseInt(req.query.limit, 10) || 4, 1),
+      20
+    );
     const related = await Product.find({
       category: product.category,
+      active: { $ne: false },
       _id: { $ne: product._id },
     })
       .limit(limit)
@@ -225,7 +239,10 @@ const getRelatedProducts = asyncHandler(async (req, res) => {
 // @access  Public
 const getProductHighlights = asyncHandler(async (req, res) => {
   try {
-    const product = await Product.findOne({ slug: req.params.slug });
+    const product = await Product.findOne({
+      slug: req.params.slug,
+      active: { $ne: false },
+    });
 
     if (!product) {
       return res.status(404).json({
@@ -251,7 +268,10 @@ const getProductHighlights = asyncHandler(async (req, res) => {
 // @route   GET /api/v1/products/by-id/:id
 // @access  Public
 const getProductById = asyncHandler(async (req, res) => {
-  const product = await Product.findOne({ id: req.params.id });
+  const product = await Product.findOne({
+    id: req.params.id,
+    active: { $ne: false },
+  });
   if (!product) {
     return res.status(404).json({ status: 'not found', message: 'Product not found' });
   }

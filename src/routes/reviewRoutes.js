@@ -8,14 +8,17 @@ const {
   updateReviewStatus,
   getApprovedProductReviews,
 } = require('../controllers/reviewController');
-const { protect, admin } = require('../middleware/auth');
+const { protect, admin, optionalAuth } = require('../middleware/auth');
+const { rateLimit } = require('../middleware/rateLimit');
+
+const reviewLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 10 });
 
 // Public routes
 router.route('/product/:productId/approved').get(getApprovedProductReviews);
-router.route('/product/:productId').get(getProductReviews);
+router.route('/product/:productId').get(optionalAuth, getProductReviews);
 
 // Protected routes
-router.route('/').post(protect, createReview);
+router.route('/').post(protect, reviewLimiter, createReview);
 
 // Admin routes
 router.route('/:id/status').put(protect, admin, updateReviewStatus);

@@ -7,6 +7,8 @@ require('../config/env');
 const Product = require('../models/Product');
 const Category = require('../models/Category');
 const Banner = require('../models/Banner');
+const User = require('../models/User');
+const Review = require('../models/Review');
 
 // Canonical product prices are stored in USD (matching frontend data + currency hook).
 const products = [
@@ -138,12 +140,79 @@ async function seedBanners() {
   console.log(`✅ Seeded ${banners.length} banners`);
 }
 
+async function seedAdmin() {
+  const email = 'admin@electrova.com';
+  let admin = await User.findOne({ email });
+  if (!admin) {
+    admin = await User.create({
+      name: 'Electrova Admin',
+      email,
+      password: 'Admin@12345',
+      role: 'admin',
+    });
+    console.log('✅ Seeded admin user (admin@electrova.com / Admin@12345)');
+  }
+  return admin;
+}
+
+async function seedReviews(admin) {
+  const reviewSeeds = [
+    {
+      productId: 'prod-airpods-pro-2',
+      name: 'Ayesha K.',
+      rating: 5,
+      title: 'Excellent sound',
+      text: 'Crisp audio and the noise cancelling works great on commutes.',
+    },
+    {
+      productId: 'prod-airpods-pro-2',
+      name: 'Bilal R.',
+      rating: 4,
+      title: 'Great fit',
+      text: 'Comfortable for long sessions and the case is convenient.',
+    },
+    {
+      productId: 'prod-glossy-smartwatch',
+      name: 'Hina S.',
+      rating: 5,
+      title: 'Beautiful display',
+      text: 'The AMOLED screen is bright and the fitness tracking is accurate.',
+    },
+  ];
+
+  for (const seed of reviewSeeds) {
+    const product = await Product.findOne({ id: seed.productId });
+    if (!product) continue;
+    await Review.findOneAndUpdate(
+      { product: product._id, name: seed.name },
+      {
+        $set: {
+          product: product._id,
+          productId: product.id,
+          user: admin._id,
+          name: seed.name,
+          email: 'reviewer@electrova.com',
+          rating: seed.rating,
+          title: seed.title,
+          text: seed.text,
+          status: 'approved',
+          isVerifiedPurchase: true,
+        },
+      },
+      { upsert: true, new: true, runValidators: true }
+    );
+  }
+  console.log(`✅ Seeded ${reviewSeeds.length} approved reviews`);
+}
+
 async function seedCatalog() {
   try {
     await connectDB();
     await seedCategories();
     await seedProducts();
     await seedBanners();
+    const admin = await seedAdmin();
+    await seedReviews(admin);
     console.log('🌱 Catalog seeding complete!');
     await mongoose.disconnect();
   } catch (error) {
