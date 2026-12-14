@@ -176,6 +176,26 @@ const orderSchema = new mongoose.Schema(
     },
     // Delivery estimate
     estimatedDelivery: Date,
+    // Carrier tracking information (set by admin)
+    tracking: {
+      carrier: { type: String, trim: true },
+      trackingNumber: { type: String, trim: true },
+      trackingUrl: { type: String, trim: true },
+    },
+    // Internal admin notes (never shown to customers)
+    adminNotes: {
+      type: String,
+      trim: true,
+    },
+    // Inventory lifecycle flags (idempotent deduction/restoration)
+    inventoryDeducted: {
+      type: Boolean,
+      default: false,
+    },
+    inventoryRestored: {
+      type: Boolean,
+      default: false,
+    },
     // Notes
     notes: {
       type: String,

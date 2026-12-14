@@ -9,7 +9,14 @@ const asyncHandler = require('express-async-handler');
 // @access  Public
 const getActiveBanners = asyncHandler(async (req, res) => {
   try {
-    const banners = await Banner.find({ isActive: true })
+    const now = new Date();
+    const banners = await Banner.find({
+      isActive: true,
+      $and: [
+        { $or: [{ startDate: { $exists: false } }, { startDate: null }, { startDate: { $lte: now } }] },
+        { $or: [{ endDate: { $exists: false } }, { endDate: null }, { endDate: { $gte: now } }] },
+      ],
+    })
       .sort({ order: 1 });
 
     res.json({

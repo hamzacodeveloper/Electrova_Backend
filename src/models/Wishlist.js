@@ -15,7 +15,6 @@ const wishlistSchema = new mongoose.Schema(
     // Session ID for guest wishlists (when user is not logged in)
     sessionId: {
       type: String,
-      index: true,
     },
     // Wishlist items array
     items: [
@@ -63,8 +62,20 @@ const wishlistSchema = new mongoose.Schema(
   }
 );
 
-// Indexes for fast lookups - one wishlist per user/session
-wishlistSchema.index({ user: 1, sessionId: 1 }, { unique: true });
+// Indexes for fast lookups - one wishlist per user and one per guest session.
+// Partial indexes keep the guest (user: null) and user spaces independent while
+// still enforcing uniqueness inside each one.
+wishlistSchema.index(
+  { user: 1 },
+  { unique: true, partialFilterExpression: { user: { $type: 'objectId' } } }
+);
+wishlistSchema.index(
+  { sessionId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { user: null, sessionId: { $type: 'string' } },
+  }
+);
 wishlistSchema.index({ 'items.product': 1 });
 
 // Method to add item to wishlist

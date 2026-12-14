@@ -71,7 +71,7 @@ const bannerSchema = new mongoose.Schema(
 // Indexes
 bannerSchema.index({ order: 1 });
 bannerSchema.index({ isActive: 1 });
-bannerSchema.index({ 'order isActive': 1 });
+bannerSchema.index({ order: 1, isActive: 1 });
 
 const Banner = mongoose.model('Banner', bannerSchema);
 

@@ -46,13 +46,23 @@ const getCategories = asyncHandler(async (req, res) => {
 const getCategoryBySlug = asyncHandler(async (req, res) => {
   const categorySlug = req.params.slug;
   const category = await Category.findOne({ slug: categorySlug }).lean();
+
+  // A category document that exists but is disabled must not be reachable,
+  // even if its slug is present in the static fallback map.
+  if (category && category.active === false) {
+    return res.status(404).json({ status: 'not found', message: 'Category not found' });
+  }
+
   const categoryName = category ? category.name : slugToName(categorySlug);
 
   if (!categoryName) {
     return res.status(404).json({ status: 'not found', message: 'Category not found' });
   }
 
-  const products = await Product.find({ category: categoryName }).sort({ createdAt: -1 });
+  const products = await Product.find({
+    category: categoryName,
+    active: { $ne: false },
+  }).sort({ createdAt: -1 });
 
   res.json({
     status: 'success',
@@ -89,13 +99,21 @@ const getCategoryDetailsBySlug = asyncHandler(async (req, res) => {
   }
 
   const category = await Category.findOne({ slug: categorySlug }).lean();
+
+  if (category && category.active === false) {
+    return res.status(404).json({ status: 'not found', message: 'Category not found' });
+  }
+
   const categoryName = category ? category.name : slugToName(categorySlug);
 
   if (!categoryName) {
     return res.status(404).json({ status: 'not found', message: 'Category not found' });
   }
 
-  const products = await Product.find({ category: categoryName }).sort({ createdAt: -1 });
+  const products = await Product.find({
+    category: categoryName,
+    active: { $ne: false },
+  }).sort({ createdAt: -1 });
 
   res.json({
     status: 'success',

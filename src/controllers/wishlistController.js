@@ -1,34 +1,44 @@
 // Wishlist controller for Electrova eCommerce backend
 const asyncHandler = require('express-async-handler');
-const mongoose = require('mongoose');
 const Wishlist = require('../models/Wishlist');
-const Product = require('../models/Product');
-
-async function resolveProduct(ref) {
-  if (!ref) return null;
-  if (mongoose.Types.ObjectId.isValid(ref) && String(ref).length === 24) {
-    const byObjectId = await Product.findById(ref);
-    if (byObjectId) return byObjectId;
-  }
-  return Product.findOne({ $or: [{ id: String(ref) }, { slug: String(ref) }] });
-}
+const { resolveActiveProduct } = require('../utils/productResolver');
 
 function ownerQuery(req) {
   if (req.user) return { user: req.user._id };
   return { user: null, sessionId: req.sessionId || 'guest' };
 }
 
+function newWishlistFields(req) {
+  return {
+    user: req.user ? req.user._id : null,
+    sessionId: req.user ? undefined : req.sessionId || 'guest',
+    items: [],
+  };
+}
+
+// Find or create the caller's wishlist, tolerating the unique-owner-index race
+// when two first requests arrive concurrently.
+async function findOrCreateWishlist(req) {
+  const query = ownerQuery(req);
+  let wishlist = await Wishlist.findOne(query);
+  if (wishlist) return wishlist;
+
+  try {
+    return await Wishlist.create(newWishlistFields(req));
+  } catch (error) {
+    if (error.code === 11000) {
+      const existing = await Wishlist.findOne(query);
+      if (existing) return existing;
+    }
+    throw error;
+  }
+}
+
 // @desc    Get wishlist
 // @route   GET /api/v1/wishlist
 const getWishlist = asyncHandler(async (req, res) => {
-  let wishlist = await Wishlist.findOne(ownerQuery(req)).populate('items.product');
-  if (!wishlist) {
-    wishlist = await Wishlist.create({
-      user: req.user ? req.user._id : null,
-      sessionId: req.user ? undefined : req.sessionId || 'guest',
-      items: [],
-    });
-  }
+  const wishlist = await findOrCreateWishlist(req);
+  await wishlist.populate('items.product');
   res.status(200).json({ status: 'success', data: wishlist });
 });
 
@@ -36,19 +46,12 @@ const getWishlist = asyncHandler(async (req, res) => {
 // @route   POST /api/v1/wishlist
 const addItem = asyncHandler(async (req, res) => {
   const { productId } = req.body;
-  const product = await resolveProduct(productId);
+  const product = await resolveActiveProduct(productId);
   if (!product) {
     return res.status(404).json({ status: 'error', message: 'Product not found' });
   }
 
-  let wishlist = await Wishlist.findOne(ownerQuery(req));
-  if (!wishlist) {
-    wishlist = new Wishlist({
-      user: req.user ? req.user._id : null,
-      sessionId: req.user ? undefined : req.sessionId || 'guest',
-      items: [],
-    });
-  }
+  const wishlist = await findOrCreateWishlist(req);
 
   const exists = wishlist.items.some((item) => item.productId === product.id);
   if (!exists) {

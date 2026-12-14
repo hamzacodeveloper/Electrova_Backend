@@ -1,19 +1,10 @@
-// Review controller for Electrova eCommerce backend
+﻿// Review controller for Electrova eCommerce backend
 // Handles review creation, moderation, and retrieval
 
 const asyncHandler = require('express-async-handler');
-const mongoose = require('mongoose');
 const Review = require('../models/Review');
 const Product = require('../models/Product');
-
-async function resolveProduct(ref) {
-  if (!ref) return null;
-  if (mongoose.Types.ObjectId.isValid(ref) && String(ref).length === 24) {
-    const byObjectId = await Product.findById(ref);
-    if (byObjectId) return byObjectId;
-  }
-  return Product.findOne({ $or: [{ id: String(ref) }, { slug: String(ref) }] });
-}
+const { resolveActiveProduct } = require('../utils/productResolver');
 
 // @desc    Create a new review
 // @route   POST /api/v1/reviews
@@ -34,7 +25,7 @@ const createReview = asyncHandler(async (req, res) => {
     });
   }
 
-  const product = await resolveProduct(productId);
+  const product = await resolveActiveProduct(productId);
 
   if (!product) {
     return res.status(404).json({
@@ -53,18 +44,30 @@ const createReview = asyncHandler(async (req, res) => {
     });
   }
 
-  // Create review
-  const review = await Review.create({
-    product: product._id,
-    productId: product.id,
-    user: req.user._id,
-    name: req.user.name,
-    email: req.user.email,
-    rating: numericRating,
-    title: typeof title === 'string' ? title.slice(0, 120) : '',
-    text: typeof text === 'string' ? text.slice(0, 1000) : '',
-    isVerifiedPurchase: false,
-  });
+  // Create review. The partial unique index on { user, product } closes the
+  // race between the duplicate check above and this insert.
+  let review;
+  try {
+    review = await Review.create({
+      product: product._id,
+      productId: product.id,
+      user: req.user._id,
+      name: req.user.name,
+      email: req.user.email,
+      rating: numericRating,
+      title: typeof title === 'string' ? title.slice(0, 120) : '',
+      text: typeof text === 'string' ? text.slice(0, 1000) : '',
+      isVerifiedPurchase: false,
+    });
+  } catch (error) {
+    if (error.code === 11000) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'You have already reviewed this product',
+      });
+    }
+    throw error;
+  }
 
   // Note: product rating/count are intentionally not mutated here. Reviews are
   // created as pending and must not affect public product ratings until approved.
@@ -82,7 +85,7 @@ const getProductReviews = asyncHandler(async (req, res) => {
   const { productId } = req.params;
   const { status } = req.query; // filter by status: pending/approved/rejected
 
-  const product = await resolveProduct(productId);
+  const product = await resolveActiveProduct(productId);
 
   if (!product) {
     return res.status(404).json({
@@ -164,7 +167,7 @@ const updateReviewStatus = asyncHandler(async (req, res) => {
 const getApprovedProductReviews = asyncHandler(async (req, res) => {
   const { productId } = req.params;
 
-  const product = await resolveProduct(productId);
+  const product = await resolveActiveProduct(productId);
 
   if (!product) {
     return res.status(200).json({

@@ -15,7 +15,6 @@ const cartSchema = new mongoose.Schema(
     // Session ID for guest carts (when user is not logged in)
     sessionId: {
       type: String,
-      index: true,
     },
     // Cart items array
     items: [
@@ -102,8 +101,20 @@ const cartSchema = new mongoose.Schema(
   }
 );
 
-// Indexes for fast lookups
-cartSchema.index({ user: 1, sessionId: 1 });
+// Indexes for fast lookups - one cart per user and one per guest session.
+// Partial indexes keep the guest (user: null) and user spaces independent while
+// still enforcing uniqueness inside each one.
+cartSchema.index(
+  { user: 1 },
+  { unique: true, partialFilterExpression: { user: { $type: 'objectId' } } }
+);
+cartSchema.index(
+  { sessionId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { user: null, sessionId: { $type: 'string' } },
+  }
+);
 cartSchema.index({ 'items.product': 1 });
 
 // Recalculate derived totals

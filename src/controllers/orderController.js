@@ -6,6 +6,8 @@ const Order = require('../models/Order');
 const Product = require('../models/Product');
 const Cart = require('../models/Cart');
 const currencyService = require('../services/currencyService');
+const inventoryService = require('../services/inventoryService');
+const couponService = require('../services/couponService');
 
 // @desc    Create order from cart
 // @route   POST /api/v1/orders
@@ -34,6 +36,15 @@ const createOrder = asyncHandler(async (req, res) => {
     });
   }
 
+  // Every cart line must still reference an active product.
+  const unavailable = cart.items.find((item) => !item.product || item.product.active === false);
+  if (unavailable) {
+    return res.status(400).json({
+      status: 'error',
+      message: `Product is no longer available: ${unavailable.title || unavailable.productId}`,
+    });
+  }
+
   // Determine currency - use requested or default to cart currency
   const currency = requestedCurrency || cart.currency || 'USD';
 
@@ -57,14 +68,20 @@ const createOrder = asyncHandler(async (req, res) => {
       ? currencyService.convertCurrency(subtotalUsd, 'USD', 'PKR').amount
       : Math.round(subtotalUsd * 100) / 100;
 
-  // Validate coupon if provided
+  // Calculate shipping first so free-shipping coupons can waive it.
+  const shippingCalc = currencyService.calculateShipping(subtotal, currency);
+
+  // Validate coupon if provided (DB-backed, per-user aware)
   let discount = 0;
   let discountMessage = '';
+  let couponValidation = null;
 
   if (couponCode) {
-    const couponValidation = currencyService.validateCoupon(couponCode, {
-      totalPrice: subtotal,
-      shipping: 0,
+    couponValidation = await couponService.validateCoupon(couponCode, {
+      subtotal,
+      shipping: shippingCalc.shippingCost,
+      currency,
+      userId: req.user ? req.user._id : null,
     });
 
     if (!couponValidation.valid) {
@@ -78,9 +95,6 @@ const createOrder = asyncHandler(async (req, res) => {
     discountMessage = couponValidation.message;
   }
 
-  // Calculate shipping
-  const shippingCalc = currencyService.calculateShipping(subtotal, currency);
-
   // Calculate tax
   const taxCalc = currencyService.calculateTax(subtotal, currency);
 
@@ -92,33 +106,64 @@ const createOrder = asyncHandler(async (req, res) => {
   // Generate a stable, unique order id
   const orderId = `ELV-${Date.now()}-${Math.floor(Math.random() * 9000 + 1000)}`;
 
-  // Create order with immutable currency/rate snapshots
-  const order = await Order.create({
+  // Deduct stock atomically before creating the order (prevents overselling).
+  const deducted = await inventoryService.deductItems(cart.items, {
     orderId,
-    user: req.user ? req.user._id : null,
-    currency,
-    exchangeRate, // Snapshot of rate at order time (e.g., 280)
-    subtotal,
-    shipping: shippingCalc.shippingCost,
-    tax: taxCalc.taxAmount,
-    discount,
-    grandTotal: total,
-    paymentMethod,
-    paymentStatus: paymentMethod === 'cod' ? 'pending' : 'pending',
-    shippingAddress,
-    items: cart.items.map((item) => ({
-      product: item.product._id,
-      productId: item.productId,
-      title: item.title,
-      image: item.image,
-      quantity: item.quantity,
-      pricePerItem:
-        currency === 'PKR'
-          ? currencyService.convertCurrency(item.priceAtAddition, 'USD', 'PKR').amount
-          : item.priceAtAddition,
-      currency,
-    })),
+    actor: req.user ? req.user._id : undefined,
+    reason: 'Order placed',
   });
+
+  let order;
+  try {
+    // Create order with immutable currency/rate snapshots
+    order = await Order.create({
+      orderId,
+      user: req.user ? req.user._id : null,
+      currency,
+      exchangeRate, // Snapshot of rate at order time (e.g., 280)
+      subtotal,
+      shipping: shippingCalc.shippingCost,
+      tax: taxCalc.taxAmount,
+      discount,
+      grandTotal: total,
+      paymentMethod,
+      paymentStatus: 'pending',
+      shippingAddress,
+      inventoryDeducted: true,
+      items: cart.items.map((item) => ({
+        product: item.product._id,
+        productId: item.productId,
+        title: item.title,
+        image: item.image,
+        quantity: item.quantity,
+        pricePerItem:
+          currency === 'PKR'
+            ? currencyService.convertCurrency(item.priceAtAddition, 'USD', 'PKR').amount
+            : item.priceAtAddition,
+        currency,
+      })),
+    });
+
+    // Consume the coupon only after the order exists.
+    if (couponValidation && couponValidation.coupon) {
+      await couponService.consumeCoupon(couponValidation.coupon, {
+        order,
+        user: req.user ? req.user._id : null,
+        discount,
+        currency,
+      });
+    }
+  } catch (error) {
+    if (order) {
+      await Order.deleteOne({ _id: order._id });
+    }
+    await inventoryService.restoreItems(deducted, {
+      orderId,
+      actor: req.user ? req.user._id : undefined,
+      reason: 'Order creation failed',
+    });
+    throw error;
+  }
 
   // Clear cart after order creation
   if (req.user) {
@@ -169,8 +214,13 @@ const getOrder = asyncHandler(async (req, res) => {
     });
   }
 
-  // Check authorization - user can only view their own orders
-  if (req.user && order.user && req.user.id.toString() !== order.user._id.toString() && req.user.role !== 'admin') {
+  // Check authorization - user can only view their own orders. Orders with no
+  // owner (legacy/guest) are not readable by regular users.
+  const requesterId = String(req.user._id || req.user.id || '');
+  const orderOwnerId = order.user ? String(order.user._id || order.user) : '';
+  const isOwner = Boolean(orderOwnerId) && orderOwnerId === requesterId;
+
+  if (req.user.role !== 'admin' && !isOwner) {
     return res.status(403).json({
       status: 'error',
       message: 'Not authorized to view this order',
@@ -221,7 +271,8 @@ const getOrderTotalInCurrency = asyncHandler(async (req, res) => {
   }
 
   const requesterId = String(req.user._id || req.user.id || '');
-  if (order.user && String(order.user) !== requesterId && req.user.role !== 'admin') {
+  const orderOwnerId = order.user ? String(order.user) : '';
+  if ((!orderOwnerId || orderOwnerId !== requesterId) && req.user.role !== 'admin') {
     return res.status(403).json({
       status: 'error',
       message: 'Not authorized to view this order',
@@ -281,6 +332,12 @@ const cancelOrder = asyncHandler(async (req, res) => {
 
   order.status = 'cancelled';
   await order.save();
+
+  // Restore inventory exactly once (idempotent).
+  await inventoryService.restoreOrderStock(order, {
+    actor: req.user._id,
+    reason: 'Customer cancelled order',
+  });
 
   res.status(200).json({
     status: 'success',

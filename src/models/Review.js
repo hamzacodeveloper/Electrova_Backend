@@ -87,7 +87,12 @@ const reviewSchema = new mongoose.Schema(
 reviewSchema.index({ product: 1, status: 1 });
 reviewSchema.index({ product: 1, createdAt: -1 });
 reviewSchema.index({ status: 1 });
-reviewSchema.index({ user: 1, product: 1 }); // Prevent duplicate reviews per user/product
+// One review per signed-in user per product. Reviews without a user (guest or
+// seeded content) are exempt so the unique index only covers real accounts.
+reviewSchema.index(
+  { user: 1, product: 1 },
+  { unique: true, partialFilterExpression: { user: { $type: 'objectId' } } }
+);
 
 // Method to check if review is approved
 reviewSchema.methods.isApproved = function () {

@@ -3,12 +3,14 @@
 // Idempotent: uses findOneAndUpdate({ id }) with upsert so it is safe to re-run.
 
 const mongoose = require('mongoose');
+const crypto = require('crypto');
 require('../config/env');
 const Product = require('../models/Product');
 const Category = require('../models/Category');
 const Banner = require('../models/Banner');
 const User = require('../models/User');
 const Review = require('../models/Review');
+const Coupon = require('../models/Coupon');
 
 // Canonical product prices are stored in USD (matching frontend data + currency hook).
 const products = [
@@ -52,6 +54,12 @@ const banners = [
   { order: 4, title: 'Power On The Go', subtitle: 'Reliable power for your devices', ctaText: 'Shop Now', ctaLink: '/categories/power-banks', image: '/images/banners/Sleek Wireless Power Bank.png', isActive: true },
   { order: 5, title: 'Fitness Smartwatch', subtitle: 'Track every step in style', ctaText: 'Shop Now', ctaLink: '/categories/smart-watches', image: '/images/banners/Glossy Smartwatch Fitness Display.png', isActive: true },
   { order: 6, title: 'Futuristic Smartwatch', subtitle: 'Your health companion', ctaText: 'Shop Now', ctaLink: '/categories/smart-watches', image: '/images/banners/Futuristic White Smartwatch Display.png', isActive: true },
+];
+
+const coupons = [
+  { code: 'WELCOME10', description: '10% off your welcome order', type: 'percentage', value: 10, minOrderUsd: 0, perUserLimit: 1, active: true },
+  { code: 'SAVE20', description: '20% off orders over $50', type: 'percentage', value: 20, minOrderUsd: 50, perUserLimit: 1, active: true },
+  { code: 'FREESHIP', description: 'Free shipping', type: 'freeShipping', value: 0, minOrderUsd: 0, active: true },
 ];
 
 async function connectDB() {
@@ -140,26 +148,62 @@ async function seedBanners() {
   console.log(`✅ Seeded ${banners.length} banners`);
 }
 
+async function seedCoupons() {
+  for (const coupon of coupons) {
+    await Coupon.findOneAndUpdate(
+      { code: coupon.code },
+      { $set: coupon },
+      { upsert: true, new: true, runValidators: true }
+    );
+  }
+  console.log(`✅ Seeded ${coupons.length} coupons`);
+}
+
 async function seedAdmin() {
-  const email = 'admin@electrova.com';
+  // Never commit or log admin credentials. Set SEED_ADMIN_EMAIL /
+  // SEED_ADMIN_PASSWORD in the environment; if the password is omitted a
+  // random one is generated and the account is recovered via the reset flow.
+  const email = (process.env.SEED_ADMIN_EMAIL || 'admin@electrova.com').toLowerCase().trim();
+  const configuredPassword = process.env.SEED_ADMIN_PASSWORD;
+
+  if (configuredPassword !== undefined && configuredPassword.length < 8) {
+    throw new Error('SEED_ADMIN_PASSWORD must be at least 8 characters');
+  }
+
   let admin = await User.findOne({ email });
+
   if (!admin) {
+    const password =
+      configuredPassword || crypto.randomBytes(24).toString('base64url');
     admin = await User.create({
       name: 'Electrova Admin',
       email,
-      password: 'Admin@12345',
+      password,
       role: 'admin',
     });
-    console.log('✅ Seeded admin user (admin@electrova.com / Admin@12345)');
+    console.log(`✅ Seeded admin user ${email}`);
+    if (!configuredPassword) {
+      console.log(
+        'ℹ️  Generated a random admin password. Set it with SEED_ADMIN_PASSWORD or use the password-reset flow.'
+      );
+    }
+  } else if (configuredPassword) {
+    // Environment value is authoritative when provided, so a leaked/known
+    // password can be rotated by re-running the seeder.
+    admin.password = configuredPassword;
+    await admin.save();
+    console.log(`✅ Updated admin password for ${email} from SEED_ADMIN_PASSWORD`);
   }
+
   return admin;
 }
 
-async function seedReviews(admin) {
+async function seedReviews() {
   const reviewSeeds = [
     {
       productId: 'prod-airpods-pro-2',
       name: 'Ayesha K.',
+      email: 'ayesha.k@example.com',
       rating: 5,
       title: 'Excellent sound',
       text: 'Crisp audio and the noise cancelling works great on commutes.',
@@ -167,6 +211,7 @@ async function seedReviews(admin) {
     {
       productId: 'prod-airpods-pro-2',
       name: 'Bilal R.',
+      email: 'bilal.r@example.com',
       rating: 4,
       title: 'Great fit',
       text: 'Comfortable for long sessions and the case is convenient.',
@@ -174,6 +219,7 @@ async function seedReviews(admin) {
     {
       productId: 'prod-glossy-smartwatch',
       name: 'Hina S.',
+      email: 'hina.s@example.com',
       rating: 5,
       title: 'Beautiful display',
       text: 'The AMOLED screen is bright and the fitness tracking is accurate.',
@@ -189,20 +235,23 @@ async function seedReviews(admin) {
         $set: {
           product: product._id,
           productId: product.id,
-          user: admin._id,
+          // Demo reviews must not claim a real account or verified purchase:
+          // they are guest content moderated to approved, which keeps the
+          // { user, product } unique index reserved for signed-in reviewers.
+          user: null,
           name: seed.name,
-          email: 'reviewer@electrova.com',
+          email: seed.email,
           rating: seed.rating,
           title: seed.title,
           text: seed.text,
           status: 'approved',
-          isVerifiedPurchase: true,
+          isVerifiedPurchase: false,
         },
       },
       { upsert: true, new: true, runValidators: true }
     );
   }
-  console.log(`✅ Seeded ${reviewSeeds.length} approved reviews`);
+  console.log(`Seeded ${reviewSeeds.length} approved demo reviews`);
 }
 
 async function seedCatalog() {
@@ -211,8 +260,9 @@ async function seedCatalog() {
     await seedCategories();
     await seedProducts();
     await seedBanners();
-    const admin = await seedAdmin();
-    await seedReviews(admin);
+    await seedCoupons();
+    await seedAdmin();
+    await seedReviews();
     console.log('🌱 Catalog seeding complete!');
     await mongoose.disconnect();
   } catch (error) {

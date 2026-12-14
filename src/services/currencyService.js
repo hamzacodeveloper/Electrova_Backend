@@ -1,4 +1,4 @@
-// Currency service for Electrova eCommerce backend
+﻿// Currency service for Electrova eCommerce backend
 // Handles PKR/USD conversions using configured manual rate (280 PKR = 1 USD)
 // Rate is a documented assumption, not a live market rate
 
@@ -169,65 +169,6 @@ function calculateOrderTotalInCurrency(order, targetCurrency) {
 }
 
 /**
- * Validate coupon code (basic implementation)
- * @param {string} couponCode - Coupon code to validate
- * @param {object} cart - Cart object with items and totals
- * @returns {object} - Validation result
- */
-function validateCoupon(couponCode, cart) {
-  if (!couponCode) {
-    return {
-      valid: false,
-      message: 'No coupon code provided',
-      discount: 0,
-    };
-  }
-
-  // Basic coupon validation - in production, this would check a Coupon model/database
-  const couponPatterns = {
-    'WELCOME10': { type: 'percentage', value: 10, minOrder: 0 },
-    'SAVE20': { type: 'percentage', value: 20, minOrder: 500 },
-    'FREESHIP': { type: 'freeShipping', value: 0, minOrder: 0 },
-  };
-
-  const coupon = couponPatterns[couponCode.toUpperCase()];
-
-  if (!coupon) {
-    return {
-      valid: false,
-      message: 'Invalid coupon code',
-      discount: 0,
-    };
-  }
-
-  // Check minimum order value
-  if (cart.totalPrice < coupon.minOrder) {
-    return {
-      valid: false,
-      message: `Minimum order value of $${coupon.minOrder} required for coupon ${couponCode}`,
-      discount: 0,
-    };
-  }
-
-  // Calculate discount based on coupon type
-  let discount = 0;
-
-  if (coupon.type === 'percentage') {
-    discount = Math.round((cart.totalPrice * coupon.value) / 100 * 100) / 100;
-  } else if (coupon.type === 'freeShipping') {
-    discount = cart.shipping || 0; // Shipping is free
-  }
-
-  return {
-    valid: true,
-    message: 'Coupon applied successfully',
-    discount,
-    couponCode,
-    couponType: coupon.type,
-  };
-}
-
-/**
  * Calculate shipping cost based on order total and currency
  * @param {number} orderTotal - Order subtotal
  * @param {string} currency - Order currency
@@ -331,7 +272,6 @@ module.exports = {
   getSupportedCurrencies,
   convertCurrency,
   calculateOrderTotalInCurrency,
-  validateCoupon,
   calculateShipping,
   calculateTax,
   formatPrice,

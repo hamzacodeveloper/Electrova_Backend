@@ -62,6 +62,7 @@ const categorySchema = new mongoose.Schema(
 
 // Indexes
 categorySchema.index({ name: 1 }, { unique: true });
+categorySchema.index({ slug: 1 }, { unique: true });
 categorySchema.index({ active: 1 });
 
 const Category = mongoose.model('Category', categorySchema);

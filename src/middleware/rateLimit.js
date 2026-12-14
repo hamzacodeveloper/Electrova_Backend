@@ -21,7 +21,10 @@ function rateLimit({ windowMs = 60 * 1000, max = 30, message = 'Too many request
     // so one client cannot exhaust the limit for everyone, and fall back to IP
     // for direct/server callers.
     const ip = req.ip || req.socket?.remoteAddress || 'unknown';
-    const key = req.sessionId ? `sess:${req.sessionId}` : `ip:${ip}`;
+    // Only key on a client-provided/stable session id. A freshly generated one
+    // would give every cookieless request its own bucket and defeat the limit.
+    const useSession = req.sessionId && req.sessionSource !== 'generated';
+    const key = useSession ? `sess:${req.sessionId}` : `ip:${ip}`;
     let entry = hits.get(key);
 
     if (!entry || entry.reset <= now) {

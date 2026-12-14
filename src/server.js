@@ -66,15 +66,16 @@ app.use('/api/v1/orders', require('./routes/orderRoutes'));
 app.use('/api/v1/reviews', require('./routes/reviewRoutes'));
 app.use('/api/v1/contact', require('./routes/contactRoutes'));
 app.use('/api/v1/newsletter', require('./routes/newsletterRoutes'));
+app.use('/api/v1/admin', require('./routes/adminIndex'));
 
 // 404 handler for API routes (catch-all after mounted routes)
 app.use('/api/v1/*', (req, res) => {
-  res.status(404).json({ error: 'API endpoint not found' });
+  res.status(404).json({ status: 'error', message: 'API endpoint not found', error: 'API endpoint not found' });
 });
 
 // General 404 handler
 app.use((req, res) => {
-  res.status(404).json({ error: 'Route not found' });
+  res.status(404).json({ status: 'error', message: 'Route not found', error: 'Route not found' });
 });
 
 // Global error handler

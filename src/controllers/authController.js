@@ -59,9 +59,10 @@ const register = asyncHandler(async (req, res, next) => {
     return next(new ErrorResponse('Please provide a valid email address', 400));
   }
 
-  // Validate password strength (matches User schema minimum)
-  if (password.length < 8) {
-    return next(new ErrorResponse('Password must be at least 8 characters', 400));
+  // Validate password strength (matches reset/change policy)
+  const strength = validatePasswordStrength(password);
+  if (!strength.valid) {
+    return next(new ErrorResponse(strength.message, 400));
   }
 
   const normalizedEmail = email.toLowerCase().trim();
@@ -383,19 +384,30 @@ const refreshToken = asyncHandler(async (req, res, next) => {
       return next(new ErrorResponse('User account is disabled', 401));
     }
 
-    // Generate new access token
+    // Generate new access token and re-issue the httpOnly cookie so the
+    // client's retry succeeds instead of looping on 401.
     const accessToken = user.getSignedJwtToken();
+    setAccessCookie(res, accessToken);
 
     res.status(200).json({
       success: true,
-      data: {
-        accessToken,
-      },
+      data: {},
     });
   } catch (err) {
     return next(new ErrorResponse('Invalid refresh token', 401));
   }
 });
+
+// Helper: Set the short-lived access-token cookie.
+function setAccessCookie(res, token) {
+  const cookieExpiresInDays = Number(process.env.JWT_COOKIE_EXPIRES_IN) || 7;
+  res.cookie('token', token, {
+    expires: new Date(Date.now() + cookieExpiresInDays * 24 * 60 * 60 * 1000),
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: process.env.NODE_ENV === 'production' ? 'strict' : 'lax',
+  });
+}
 
 // Helper: Send JWT token as cookie
 const sendTokenResponse = (user, statusCode, res) => {
@@ -405,15 +417,10 @@ const sendTokenResponse = (user, statusCode, res) => {
   // Create refresh token
   const refreshToken = user.getSignedRefreshToken();
 
-  // Set cookies
-  const cookieExpiresInDays = Number(process.env.JWT_COOKIE_EXPIRES_IN) || 7;
-  const cookieOptions = {
-    expires: new Date(Date.now() + cookieExpiresInDays * 24 * 60 * 60 * 1000),
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: process.env.NODE_ENV === 'production' ? 'strict' : 'lax',
-  };
+  // Set access cookie
+  setAccessCookie(res, token);
 
+  // Set refresh cookie
   const refreshCookieOptions = {
     expires: new Date(
       Date.now() + 30 * 24 * 60 * 60 * 1000
@@ -425,14 +432,11 @@ const sendTokenResponse = (user, statusCode, res) => {
 
   res
     .status(statusCode)
-    .cookie('token', token, cookieOptions)
     .cookie('refreshToken', refreshToken, refreshCookieOptions)
     .json({
       success: true,
       data: {
-        token,
-        accessToken: token,
-        refreshToken,
+        // Tokens are delivered only as httpOnly cookies; never expose them to JS.
         ...user.getPublicProfile(),
       },
     });
